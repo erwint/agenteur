@@ -14,7 +14,7 @@ Join the agenteur session for this conversation.
 
 Use the roles to decide whom to involve: send a question or task to the agent whose role covers it, and leave out agents whose role it does not touch. `list_agents` shows the current agents and roles later on.
 
-From then on, events for the agent arrive by themselves: in Claude Code through agenteur's event monitor, which invoking this skill starts, and in Codex as new user turns queued into this thread. You do not need to poll `inbox` or call `await_task`:
+From then on, events for the agent arrive by themselves: in Claude Code as messages in this session's inbox, or through agenteur's event monitor, which invoking this skill starts, where the inbox is missing (before Claude Code 2.1.224) or holds or refuses messages, and in Codex as new user turns queued into this thread. You do not need to poll `inbox` or call `await_task`:
 
 - `agenteur message <id> in session "<s>" from <agent>: "<text>"`: answer with `send_message` if a reply is wanted, then call `ack_message` with the ID.
 - `agenteur task <id> in session "<s>" assigned to you by <agent>: "<description>"`: call `claim_task`, do the work, then `complete_task` with the result or `fail_task` with the reason.
