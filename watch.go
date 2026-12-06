@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
@@ -28,8 +29,16 @@ func watch(b *Broker) error {
 	// Report a closed stdout as a write error instead of dying on SIGPIPE, so
 	// the event that failed to print is returned to the queue.
 	signal.Ignore(syscall.SIGPIPE)
+	// Where the session's inbox delivers, the MCP server posts events there
+	// and the monitor only takes those it has left for inboxGrace, as when
+	// the inbox refuses them or the MCP server has gone.
+	var grace time.Duration
+	if inboxDelivers() {
+		grace = inboxGrace
+	}
+	seen := map[string]time.Time{}
 	for {
-		if err := watchOnce(b, sid, pid, os.Stdout); err != nil && isWriteErr(err) {
+		if err := watchPass(b, sid, pid, os.Stdout, grace, seen); err != nil && isWriteErr(err) {
 			return err
 		}
 		time.Sleep(time.Second)
@@ -65,7 +74,7 @@ func sessionStart(b *Broker, in io.Reader, wakeOut, contextOut io.Writer) (wake 
 	if err != nil {
 		return false, err
 	}
-	if len(agents) > 0 && os.Getenv("CLAUDE_CODE_MESSAGING_SOCKET") != "" {
+	if len(agents) > 0 && inboxDelivers() {
 		// The session's new MCP server delivers through its inbox.
 		return false, nil
 	}
@@ -211,7 +220,16 @@ func isWriteErr(err error) bool {
 	return errors.As(err, &w)
 }
 
+// inboxGrace is how long the monitor leaves an event to the session inbox.
+const inboxGrace = 10 * time.Second
+
 func watchOnce(b *Broker, sid string, pid int, w io.Writer) error {
+	return watchPass(b, sid, pid, w, 0, nil)
+}
+
+// watchPass prints the session's pending events. With a grace period, it
+// prints only events that seen says have been pending for at least that long.
+func watchPass(b *Broker, sid string, pid int, w io.Writer, grace time.Duration, seen map[string]time.Time) error {
 	// Lets join_session tell whether this session will see its events.
 	if err := b.WatcherSeen(sid, pid); err != nil {
 		return err
@@ -220,12 +238,29 @@ func watchOnce(b *Broker, sid string, pid int, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	pending := map[string]time.Time{}
+	defer func() {
+		if seen != nil {
+			clear(seen)
+			maps.Copy(seen, pending)
+		}
+	}()
 	for _, a := range agents {
 		events, err := b.PendingEvents(a.Session, a.ID)
 		if err != nil {
 			return err
 		}
 		for _, e := range events {
+			if grace > 0 {
+				first, ok := seen[e.Key()]
+				if !ok {
+					first = time.Now()
+				}
+				pending[e.Key()] = first
+				if time.Since(first) < grace {
+					continue
+				}
+			}
 			if ok, err := b.ClaimEvent(e); err != nil || !ok {
 				continue
 			}

@@ -122,8 +122,8 @@ func injectCodex(ctx context.Context, socket, thread, message string) error {
 
 // queueCodex submits text as a user message on the thread's queue: an idle
 // thread starts a turn at once, and a busy one runs it after the current turn
-// completes. Ephemeral threads have no queue, so the text is only appended to
-// their history.
+// completes. Ephemeral threads, and every thread of a Codex without queues,
+// have none, so the text is only appended to their history.
 func queueCodex(ctx context.Context, socket, thread, key, text string) error {
 	if thread == "" {
 		return fmt.Errorf("Codex thread ID is required")
@@ -133,7 +133,9 @@ func queueCodex(ctx context.Context, socket, thread, key, text string) error {
 		"clientUserMessageId": key,
 		"input":               []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}},
 	})
-	if err != nil && strings.Contains(err.Error(), "does not support queued submissions") {
+	// Codex before thread queues knows no thread/queue/add, and names it an
+	// unknown variant.
+	if err != nil && (strings.Contains(err.Error(), "does not support queued submissions") || strings.Contains(err.Error(), "unknown variant `thread/queue/add`")) {
 		return injectCodex(ctx, socket, thread, text)
 	}
 	return err

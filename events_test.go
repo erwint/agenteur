@@ -292,8 +292,18 @@ func TestSessionStartRejoinsResumedSession(t *testing.T) {
 	}
 	// A session with an inbox gets its events from its new MCP server.
 	t.Setenv("CLAUDE_CODE_MESSAGING_SOCKET", "/some/socket")
+	config, project := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	t.Setenv("CLAUDE_PROJECT_DIR", project)
 	if wake, got := hook(`{"session_id":"sid","source":"resume"}`); wake || got != "" {
 		t.Fatalf("with inbox: %v %q", wake, got)
+	}
+	// Unless the session holds inbox messages: then the monitor must come back.
+	if err := os.WriteFile(filepath.Join(config, "settings.json"), []byte(`{"crossSessionInbound":"hold"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if wake, got := hook(`{"session_id":"sid","source":"resume"}`); !wake || got == "" {
+		t.Fatalf("holding inbox: %v %q", wake, got)
 	}
 }
 

@@ -205,6 +205,19 @@ func TestCodexEphemeralThreadFallsBackToInjection(t *testing.T) {
 	}
 }
 
+func TestCodexWithoutQueuesFallsBackToInjection(t *testing.T) {
+	socket, requests := fakeCodex(t, false, "thread/queue/add", "Invalid request: unknown variant `thread/queue/add`, expected one of `initialize`")
+	if err := queueCodex(context.Background(), socket, "t", "k", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if m := call(requests)["method"]; m != "thread/queue/add" {
+		t.Fatal(m)
+	}
+	if m := call(requests)["method"]; m != "thread/inject_items" {
+		t.Fatal(m)
+	}
+}
+
 func TestCodexDeliveryFailureKeepsEvent(t *testing.T) {
 	b := NewBroker(filepath.Join(t.TempDir(), "state.db"))
 	defer b.db.Close()
