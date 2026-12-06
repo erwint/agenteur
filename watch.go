@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"strconv"
@@ -63,6 +64,10 @@ func sessionStart(b *Broker, in io.Reader, wakeOut, contextOut io.Writer) (wake 
 	agents, err := b.ClaudeAgents(hook.SessionID, 0)
 	if err != nil {
 		return false, err
+	}
+	if len(agents) > 0 && os.Getenv("CLAUDE_CODE_MESSAGING_SOCKET") != "" {
+		// The session's new MCP server delivers through its inbox.
+		return false, nil
 	}
 	if len(agents) > 0 {
 		a := agents[0]
@@ -123,6 +128,80 @@ func codexHook(b *Broker, event string, in io.Reader, wakeOut, contextOut io.Wri
 		return err == nil, err
 	}
 	return false, json.NewEncoder(contextOut).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "UserPromptSubmit", "additionalContext": text}})
+}
+
+// inboxOnce delivers a Claude session's pending events through the session's
+// own cross-session inbox (Claude Code 2.1.224 and later), which starts a turn
+// when the session is idle and is read between tool calls when it is busy.
+// The MCP server runs it, so a resumed conversation, whose new MCP server keeps
+// the session ID, receives its events without joining again or starting the
+// monitor. It records the same heartbeat as agenteur watch, so join_session
+// and status see a delivery path. The events go out as one message, because
+// the inbox refuses bursts.
+func inboxOnce(b *Broker, sid string, pid int, post func(string) error) error {
+	if err := b.WatcherSeen(sid, pid); err != nil {
+		return err
+	}
+	agents, err := b.ClaudeAgents(sid, pid)
+	if err != nil {
+		return err
+	}
+	var claimed []Event
+	var lines []string
+	for _, a := range agents {
+		events, err := b.PendingEvents(a.Session, a.ID)
+		if err != nil {
+			return err
+		}
+		for _, e := range events {
+			if ok, err := b.ClaimEvent(e); err == nil && ok {
+				claimed = append(claimed, e)
+				lines = append(lines, e.Line())
+			}
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	if err := post(strings.Join(lines, "\n")); err != nil {
+		for _, e := range claimed {
+			_ = b.UnclaimEvent(e)
+		}
+		return err
+	}
+	return nil
+}
+
+// postInbox writes text as a user message to a Claude Code session's inbox
+// socket: an auth line with the session's token, then the message, one JSON
+// object per line. The session closes the connection once it has read them.
+func postInbox(socket, token, text string) error {
+	c, err := net.DialTimeout("unix", socket, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	enc := json.NewEncoder(c)
+	if err := enc.Encode(map[string]string{"type": "auth", "token": token}); err != nil {
+		return err
+	}
+	if err := enc.Encode(map[string]any{"type": "user", "message": map[string]string{"role": "user", "content": text}}); err != nil {
+		return err
+	}
+	if u, ok := c.(*net.UnixConn); ok {
+		_ = u.CloseWrite()
+	}
+	_, _ = io.Copy(io.Discard, c)
+	return nil
+}
+
+// claudePID returns the Claude Code process an agenteur process runs under.
+func claudePID() int {
+	if pid, _ := strconv.Atoi(os.Getenv("CLAUDE_PID")); pid != 0 {
+		return pid
+	}
+	return os.Getppid()
 }
 
 type writeErr struct{ error }

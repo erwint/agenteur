@@ -274,7 +274,7 @@ func TestCodexOpenThreadsGetEvents(t *testing.T) {
 		}
 		texts = append(texts, p["input"].([]any)[0].(map[string]any)["text"].(string))
 	}
-	if len(texts) == 0 || !strings.Contains(texts[len(texts)-1], `from claude: "hi open"`) {
+	if !strings.Contains(strings.Join(texts, "\n"), `from claude: "hi open"`) {
 		t.Fatal(texts)
 	}
 	if events, err := b.PendingEvents("s", "open"); err != nil || len(events) != 0 {

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -263,6 +265,7 @@ func TestListAgentsGroupsSessionsAndShowsMonitors(t *testing.T) {
 }
 
 func TestSessionStartRejoinsResumedSession(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_MESSAGING_SOCKET", "")
 	b := NewBroker(filepath.Join(t.TempDir(), "state.db"))
 	if err := b.Join(Agent{Session: "s", ID: "me", ClaudeSession: "sid", ClaudePID: 7}); err != nil {
 		t.Fatal(err)
@@ -286,6 +289,86 @@ func TestSessionStartRejoinsResumedSession(t *testing.T) {
 		if wake, got := hook(input); wake || got != "" {
 			t.Fatalf("%s: %v %q", input, wake, got)
 		}
+	}
+	// A session with an inbox gets its events from its new MCP server.
+	t.Setenv("CLAUDE_CODE_MESSAGING_SOCKET", "/some/socket")
+	if wake, got := hook(`{"session_id":"sid","source":"resume"}`); wake || got != "" {
+		t.Fatalf("with inbox: %v %q", wake, got)
+	}
+}
+
+// fakeInbox listens like a Claude Code session inbox and returns the JSON
+// lines of each connection.
+func fakeInbox(t *testing.T) (string, chan []string) {
+	dir, err := os.MkdirTemp("", "agenteur-inbox-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	// macOS Unix socket paths have a small length limit.
+	socket := filepath.Join(dir, "s")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	got := make(chan []string, 10)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			data, _ := io.ReadAll(c)
+			c.Close()
+			got <- strings.Split(strings.TrimSpace(string(data)), "\n")
+		}
+	}()
+	return socket, got
+}
+
+// The MCP server posts a Claude session's events to its inbox as one message
+// after authenticating, and once only; a failed post returns them to the queue.
+func TestInboxDelivery(t *testing.T) {
+	b := NewBroker(filepath.Join(t.TempDir(), "state.db"))
+	if err := b.Join(Agent{Session: "s", ID: "me", ClaudeSession: "sid", ClaudePID: 7}); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"one", "two"} {
+		if err := b.Send(Message{Session: "s", From: "x", To: "me", Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := inboxOnce(b, "sid", 8, func(string) error { return errors.New("gone") }); err == nil {
+		t.Fatal("post error not returned")
+	}
+	socket, got := fakeInbox(t)
+	post := func(text string) error { return postInbox(socket, "tok", text) }
+	if err := inboxOnce(b, "sid", 8, post); err != nil {
+		t.Fatal(err)
+	}
+	lines := <-got
+	var auth map[string]string
+	var msg struct {
+		Type    string
+		Message struct{ Role, Content string }
+	}
+	if len(lines) != 2 || json.Unmarshal([]byte(lines[0]), &auth) != nil || json.Unmarshal([]byte(lines[1]), &msg) != nil {
+		t.Fatalf("%q", lines)
+	}
+	if auth["type"] != "auth" || auth["token"] != "tok" || msg.Type != "user" || msg.Message.Role != "user" || !strings.Contains(msg.Message.Content, `"one"`) || !strings.Contains(msg.Message.Content, `"two"`) {
+		t.Fatalf("%q", lines)
+	}
+	if err := inboxOnce(b, "sid", 8, post); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case again := <-got:
+		t.Fatalf("delivered twice: %q", again)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if ok, _ := b.Watching("sid", 0); !ok {
+		t.Fatal("no heartbeat for join_session and status")
 	}
 }
 
