@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -243,4 +245,41 @@ func callerThread(req *mcp.CallToolRequest, kind string) string {
 		return os.Getenv("CODEX_THREAD_ID")
 	}
 	return ""
+}
+
+// deliverJoined runs one round of Codex delivery for an MCP process: the
+// events of every agent that joined through it and registered a thread, and,
+// outside Claude, those of every registered agent whose thread is open, which
+// reaches a resumed thread before it joins again. With connection sharing one
+// process serves several threads, some of which may not have joined yet, so
+// the second part runs even after the first agent joins. Events are claimed,
+// so the overlap delivers nothing twice.
+func deliverJoined(ctx context.Context, b *Broker, agents []Agent, inClaude bool) error {
+	var errs []error
+	for _, a := range agents {
+		if a.ThreadID != "" {
+			errs = append(errs, deliverCodex(ctx, b, a))
+		}
+	}
+	if !inClaude {
+		errs = append(errs, deliverOpenThreads(ctx, b))
+	}
+	return errors.Join(errs...)
+}
+
+// pollerFor describes this process's delivery loop for status: the agents
+// that joined through it, which with connection sharing may be several.
+func pollerFor(agents []Agent, lastErr string) Poller {
+	p := Poller{PID: os.Getpid(), Version: version, Error: lastErr}
+	var ids, sessions []string
+	for _, a := range agents {
+		ids = append(ids, a.ID)
+		if !slices.Contains(sessions, a.Session) {
+			sessions = append(sessions, a.Session)
+		}
+	}
+	slices.Sort(ids)
+	slices.Sort(sessions)
+	p.Agent, p.Session = strings.Join(ids, ", "), strings.Join(sessions, ", ")
+	return p
 }

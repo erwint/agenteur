@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -162,8 +164,12 @@ func main() {
 	}
 	b := NewBroker(*path)
 	go updateIfStale(context.Background(), filepath.Join(filepath.Dir(*path), ".last-update-check"))
+	// The agents that joined through this process. Usually one, but Codex
+	// 0.173 and later share one MCP process between the threads of an
+	// app-server when the server speaks MCP 2026-07-28, as agenteur does.
 	var localMu sync.RWMutex
-	var local Agent
+	local := map[string]Agent{}
+	key := func(session, agent string) string { return session + "\x00" + agent }
 	s := mcp.NewServer(&mcp.Implementation{Name: "agenteur", Version: version}, &mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
 	mcp.AddTool(s, &mcp.Tool{Name: "join_session", Description: "Register an agent in a shared coordination session."}, func(ctx context.Context, req *mcp.CallToolRequest, a joinArgs) (*mcp.CallToolResult, any, error) {
 		if a.Agent == "" || a.Session == "" {
@@ -193,7 +199,7 @@ func main() {
 		err := b.Join(agent)
 		if err == nil {
 			localMu.Lock()
-			local = agent
+			local[key(agent.Session, agent.ID)] = agent
 			localMu.Unlock()
 		}
 		out := map[string]any{"joined": err == nil, "error": errString(err), "session": a.Session, "agent": a.Agent, "codex_registered": agent.ThreadID != "", "codex_error": errString(connectionErr)}
@@ -245,23 +251,15 @@ func main() {
 		backoff := time.Second
 		for range time.Tick(time.Second) {
 			localMu.RLock()
-			agent := local
+			agents := slices.Collect(maps.Values(local))
 			localMu.RUnlock()
 			if !inClaude {
-				_ = b.PollerSeen(Poller{PID: os.Getpid(), Session: agent.Session, Agent: agent.ID, Version: version, Error: lastErr})
+				_ = b.PollerSeen(pollerFor(agents, lastErr))
 			}
-			if time.Now().Before(retryAt) {
+			if time.Now().Before(retryAt) || (inClaude && len(agents) == 0) {
 				continue
 			}
-			var err error
-			switch {
-			case agent.ThreadID != "":
-				err = deliverCodex(context.Background(), b, agent)
-			case !inClaude:
-				err = deliverOpenThreads(context.Background(), b)
-			default:
-				continue
-			}
+			err := deliverJoined(context.Background(), b, agents, inClaude)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "agenteur:", err)
 				lastErr = err.Error()
@@ -313,8 +311,9 @@ func main() {
 		}
 		if err == nil {
 			localMu.Lock()
-			if local.Session == a.Session && local.ID == a.Agent {
-				local.ThreadID, local.Socket = a.ThreadID, codexSocket(a.Socket)
+			if l, ok := local[key(a.Session, a.Agent)]; ok {
+				l.ThreadID, l.Socket = a.ThreadID, codexSocket(a.Socket)
+				local[key(a.Session, a.Agent)] = l
 			}
 			localMu.Unlock()
 		}
@@ -353,9 +352,7 @@ func main() {
 		err := b.Leave(a.Session, a.Agent)
 		if err == nil {
 			localMu.Lock()
-			if local.Session == a.Session && local.ID == a.Agent {
-				local = Agent{}
-			}
+			delete(local, key(a.Session, a.Agent))
 			localMu.Unlock()
 		}
 		return text(map[string]any{"left": err == nil, "error": errString(err), "session": a.Session, "agent": a.Agent})

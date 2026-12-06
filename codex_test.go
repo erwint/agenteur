@@ -347,3 +347,56 @@ func TestJoinedDeliveryQueuesUnlistedThread(t *testing.T) {
 		t.Fatalf("event still pending: %v %v", events, err)
 	}
 }
+
+// With connection sharing one MCP process serves several Codex threads: it
+// delivers for every agent that joined through it, and still for open threads
+// whose agents have not joined again.
+func TestSharedProcessDeliversForEveryThread(t *testing.T) {
+	socket, requests := fakeCodexResults(t, map[string]any{"thread/loaded/list": map[string]any{"data": []string{"resumed-thread"}, "nextCursor": nil}, "thread/queue/add": map[string]any{}}, false)
+	b := NewBroker(filepath.Join(t.TempDir(), "state.db"))
+	defer b.db.Close()
+	joined := []Agent{{Session: "s", ID: "a", ThreadID: "thread-a", Socket: socket}, {Session: "s", ID: "b", ThreadID: "thread-b", Socket: socket}}
+	for _, a := range append(joined, Agent{Session: "s", ID: "r", ThreadID: "resumed-thread", Socket: socket}) {
+		if err := b.Join(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, to := range []string{"a", "b", "r"} {
+		if err := b.Send(Message{Session: "s", From: "x", To: to, Text: "hi " + to}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error)
+	go func() { done <- deliverJoined(context.Background(), b, joined, false) }()
+	var calls []map[string]any
+	for finished := false; !finished || len(requests) > 0; {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			finished = true
+		case c := <-requests:
+			calls = append(calls, c)
+		}
+	}
+	got := map[string]bool{}
+	for _, c := range calls {
+		if c["method"] != "thread/queue/add" {
+			continue
+		}
+		p := c["params"].(map[string]any)
+		text := p["input"].([]any)[0].(map[string]any)["text"].(string)
+		if strings.Contains(text, `"hi `) {
+			got[p["threadId"].(string)] = true
+		}
+	}
+	for _, thread := range []string{"thread-a", "thread-b", "resumed-thread"} {
+		if !got[thread] {
+			t.Errorf("no message queued to %s: %v", thread, got)
+		}
+	}
+	if p := pollerFor(joined, ""); p.Agent != "a, b" || p.Session != "s" {
+		t.Fatalf("%+v", p)
+	}
+}
