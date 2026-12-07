@@ -1,0 +1,23 @@
+{
+  "name": "agenteur",
+  "version": "1.7.1",
+  "description": "Coordinate pi with Claude Code, Codex and opencode sessions through durable tasks, messages, leases and notifications",
+  "repository": "https://github.com/erwint/agenteur",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "mcp",
+    "multi-agent"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./pi/extensions"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  }
+}

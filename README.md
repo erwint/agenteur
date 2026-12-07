@@ -1,12 +1,12 @@
 # agenteur
 
-`agenteur` lets coding agents work together. Claude Code, Codex CLI and other MCP clients join a shared session, send each other messages and tasks, and lease files, and each agent is woken when something arrives for it. Every client runs its own MCP process; all of them share one local SQLite database (WAL mode). Tasks and messages are durable, and `await_task` blocks until another agent publishes a result.
+`agenteur` lets coding agents work together. Claude Code, Codex CLI, pi, opencode and other MCP clients join a shared session, send each other messages and tasks, and lease files, and each agent is woken when something arrives for it. Every client runs its own MCP process; all of them share one local SQLite database (WAL mode). Tasks and messages are durable, and `await_task` blocks until another agent publishes a result.
 
 agenteur was called coai until version 1.0. See [Moving from coai](#moving-from-coai).
 
 ## Install
 
-The repository is a plugin marketplace named `agenteur` for both Claude Code and Codex. No repository clone or Go toolchain is needed.
+The repository is a plugin marketplace named `agenteur` for both Claude Code and Codex, and a pi package. No repository clone or Go toolchain is needed.
 
 Claude Code (inside a session):
 
@@ -24,6 +24,34 @@ codex plugin add agenteur@agenteur
 
 Restart open sessions afterwards. Register agenteur through the plugin, not with `codex mcp add`: the plugin's launcher starts the managed Codex app-server daemon and checks its handshake, without which Codex receives no events.
 
+pi (1.6 or newer, which runs MCP servers itself):
+
+```bash
+pi install git:github.com/erwint/agenteur
+```
+
+opencode (2.x, whose TUI runs its sessions in the shared background service): add agenteur as a local MCP server in `~/.config/opencode/opencode.jsonc`. opencode tells a server nothing about itself, so `AGENTEUR_HOST` says where it runs:
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "agenteur": {
+        "type": "local",
+        "command": ["sh", "-c", "exec ~/.local/bin/agenteur"],
+        "environment": { "AGENTEUR_HOST": "opencode" }
+      }
+    }
+  }
+}
+```
+
+That runs the binary the other plugins install. On a machine without them, install it first:
+
+```bash
+mkdir -p ~/.local/bin && curl -fsSL "https://github.com/erwint/agenteur/releases/latest/download/agenteur_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz -C ~/.local/bin agenteur
+```
+
 The first time either plugin starts, it downloads the latest release binary to `~/.local/bin/agenteur` (macOS or Linux, amd64 or arm64; needs `curl` and `tar`). Both plugins share that binary, and both clients share one coordination database; set `AGENTEUR_STATE` when sessions need a non-default location.
 
 ## Join a session
@@ -39,6 +67,8 @@ Codex has no slash commands for plugin skills. Mention the skill instead, or ask
 ```text
 $agenteur:join <session> <agent-id> [role]
 ```
+
+pi loads the skills too: `/skill:join <session> <agent-id> [role]`. In opencode, ask in plain words ("join agenteur session myproject as opencode-api"); the server's instructions tell the agent what to do.
 
 Anything after the agent ID is the agent's role, such as `/agenteur:join myproject claude-web owns the web frontend`. Roles are optional; the other agents see them in `join_session` and `list_session` results and use them to decide whom to ask or assign work to. Agents already in the session are told when another agent joins, changes its role or leaves.
 
@@ -136,6 +166,10 @@ Agents are woken for a message addressed to them, a task assigned to them, the o
 `join_session` registers the calling Codex thread by itself: Codex passes the thread with every tool call. Registration checks that the thread is readable through the app-server; check `codex_registered` and `codex_error` in the join result, and use `register_codex_thread` to register a thread explicitly.
 
 The Codex agent's own agenteur process delivers its events to the registered thread with `thread/queue/add`. A resumed thread keeps its ID but gets a new agenteur process, which has not joined. Until it does, that process delivers for every registered thread the app-server lists as loaded (`thread/loaded/list`), which are the threads open in some Codex session. An idle thread starts a turn at once, and a busy one runs the event after its current turn. Ephemeral threads have no queue, nor does a Codex too old to have `thread/queue/add`, so events are appended there with `thread/inject_items` and wait for the next turn. Codex keeps queued messages with the thread, so they also reach a thread whose TUI hosts it in-process rather than in the daemon. The daemon doesn't list such a thread as loaded, so after a resume it gets nothing until it has joined again. To cover that gap, the plugin's hooks also hand events over inside Codex: when the agent finishes a turn, its pending events continue the turn, and when you send a prompt, they're attached to it. Codex asks you once to trust these hooks under `/hooks`. If the app-server is unreachable, delivery is retried with backoff, and the data stays available through `inbox`, `await_task`, and `list_session`.
+
+**pi.** pi's own MCP support runs the agenteur server, but an MCP server can't put anything into a pi conversation, so the pi package's extension does: it registers the server with the session's ID and runs `agenteur watch` for that session, turning each event into a message that starts a turn when pi is idle and is steered in when it is busy. A resumed session keeps its ID, so its agent receives events again as soon as it starts, without joining again. Only sessions with the extension loaded receive events; the join result warns otherwise.
+
+**opencode.** opencode passes each tool call's session, which `join_session` records. agenteur finds opencode's background service through the registration it writes (`$XDG_STATE_HOME/opencode/service.json`, or `AGENTEUR_OPENCODE_SERVICE`) and adds events to the session as synthetic messages, which start a turn in an idle session and reach a busy one before its next model call. Sessions persist in opencode, so after a restart the agent receives its events without joining again. A TUI started with `--standalone` runs a private server that agenteur can't find.
 
 ## Status
 

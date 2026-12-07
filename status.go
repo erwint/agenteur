@@ -78,6 +78,13 @@ func status(ctx context.Context, b *Broker, path string, w io.Writer) error {
 		}
 		var state string
 		switch {
+		case a.Kind == "opencode" && a.ThreadID != "":
+			state = "opencode session " + a.ThreadID
+			if _, err := findOpencodeService(); err != nil {
+				state += ", service not found"
+			}
+		case a.Kind == "opencode":
+			state = "no opencode session"
 		case a.ThreadID != "":
 			t := loaded(a.Socket)
 			switch {
@@ -91,8 +98,12 @@ func status(ctx context.Context, b *Broker, path string, w io.Writer) error {
 		case a.ClaudeSession != "" || a.ClaudePID != 0:
 			if ok, err := b.Watching(a.ClaudeSession, a.ClaudePID); err != nil {
 				return err
+			} else if ok && a.Kind == "pi" {
+				state = "pi extension delivering"
 			} else if ok {
 				state = "monitor running"
+			} else if a.Kind == "pi" {
+				state = "no pi extension (pi install git:github.com/erwint/agenteur)"
 			} else {
 				state = "no monitor (invoke agenteur:join)"
 			}

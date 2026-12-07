@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 # The files the plugins run or read at runtime. Changing any of them changes
 # what users get, so it needs a new plugin version. Keep in step with AGENTS.md.
-PLUGIN_FILES=".claude-plugin/plugin.json .codex-plugin/plugin.json .codex-plugin/hooks.json .claude-mcp.json scripts/run.sh scripts/run-codex.sh scripts/requires-agenteur skills"
+PLUGIN_FILES=".claude-plugin/plugin.json .codex-plugin/plugin.json .codex-plugin/hooks.json .claude-mcp.json scripts/run.sh scripts/run-codex.sh scripts/requires-agenteur skills package.json pi"
 
 fail=0
 error() { echo "check-versions: $*" >&2; fail=1; }
@@ -29,7 +29,8 @@ older() {
 claude=$(manifest_version .claude-plugin/plugin.json)
 codex=$(manifest_version .codex-plugin/plugin.json)
 [ -n "$claude" ] || error ".claude-plugin/plugin.json has no version"
-[ "$claude" = "$codex" ] || error "plugin versions differ: Claude $claude, Codex $codex"
+pi=$(manifest_version package.json)
+[ "$claude" = "$codex" ] && [ "$claude" = "$pi" ] || error "plugin versions differ: Claude $claude, Codex $codex, pi $pi"
 
 for m in .claude-plugin/marketplace.json .agents/plugins/marketplace.json; do
   if grep -q '"version"' "$m"; then

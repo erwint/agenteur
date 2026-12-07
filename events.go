@@ -160,9 +160,19 @@ func (b *Broker) ThreadAgents(thread string) ([]Agent, error) {
 	return out, err
 }
 
-// CodexAgents returns the agents registered with a Codex thread.
+// CodexAgents returns the agents registered with a Codex thread. opencode
+// agents keep their session ID in thread_id too.
 func (b *Broker) CodexAgents() ([]Agent, error) {
-	rows, err := b.db.Query(`SELECT session,id,thread_id,COALESCE(socket,'') FROM agents WHERE COALESCE(thread_id,'')<>''`)
+	return b.threadAgents(`COALESCE(kind,'')<>'opencode'`)
+}
+
+// OpencodeAgents returns the agents registered with an opencode session.
+func (b *Broker) OpencodeAgents() ([]Agent, error) {
+	return b.threadAgents(`kind='opencode'`)
+}
+
+func (b *Broker) threadAgents(where string) ([]Agent, error) {
+	rows, err := b.db.Query(`SELECT session,id,thread_id,COALESCE(socket,'') FROM agents WHERE COALESCE(thread_id,'')<>'' AND ` + where)
 	if err != nil {
 		return nil, err
 	}

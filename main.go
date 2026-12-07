@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -178,23 +179,38 @@ func main() {
 		if a.CWD == "" {
 			a.CWD, _ = os.Getwd()
 		}
-		thread := a.ThreadID
-		if thread == "" {
-			thread = callerThread(req, a.Kind)
-		}
-		var connectionErr error
-		if thread != "" {
-			connectionErr = checkCodexThread(ctx, a.Socket, thread)
+		h := host()
+		if h == "pi" || h == "opencode" {
+			a.Kind = h
 		}
 		agent := Agent{ID: a.Agent, Session: a.Session, Kind: a.Kind, CWD: a.CWD, Role: a.Role}
-		if thread != "" && connectionErr == nil {
-			agent.ThreadID = thread
-			agent.Socket = codexSocket(a.Socket)
-		}
-		// Lets the plugin monitor (agenteur watch) in this Claude session find the agent.
-		if sid := os.Getenv("CLAUDE_CODE_SESSION_ID"); sid != "" {
-			agent.ClaudeSession = sid
-			agent.ClaudePID = claudePID()
+		var connectionErr, opencodeErr error
+		switch h {
+		case "opencode":
+			// The service delivers to the session the call came from.
+			if agent.ThreadID = opencodeSession(req); agent.ThreadID == "" {
+				opencodeErr = errors.New("opencode sent no session ID with the call, so events will not arrive; check inbox yourself")
+			}
+		case "pi":
+			// Lets the agenteur pi extension's watch for this session find the agent.
+			agent.ClaudeSession = os.Getenv("AGENTEUR_PI_SESSION")
+		default:
+			thread := a.ThreadID
+			if thread == "" {
+				thread = callerThread(req, a.Kind)
+			}
+			if thread != "" {
+				connectionErr = checkCodexThread(ctx, a.Socket, thread)
+			}
+			if thread != "" && connectionErr == nil {
+				agent.ThreadID = thread
+				agent.Socket = codexSocket(a.Socket)
+			}
+			// Lets the plugin monitor (agenteur watch) in this Claude session find the agent.
+			if sid := os.Getenv("CLAUDE_CODE_SESSION_ID"); h == "claude" && sid != "" {
+				agent.ClaudeSession = sid
+				agent.ClaudePID = claudePID()
+			}
 		}
 		err := b.Join(agent)
 		if err == nil {
@@ -202,7 +218,12 @@ func main() {
 			local[key(agent.Session, agent.ID)] = agent
 			localMu.Unlock()
 		}
-		out := map[string]any{"joined": err == nil, "error": errString(err), "session": a.Session, "agent": a.Agent, "codex_registered": agent.ThreadID != "", "codex_error": errString(connectionErr)}
+		out := map[string]any{"joined": err == nil, "error": errString(err), "session": a.Session, "agent": a.Agent}
+		if h == "opencode" {
+			out["opencode_registered"], out["opencode_error"] = agent.ThreadID != "", errString(opencodeErr)
+		} else if h != "pi" {
+			out["codex_registered"], out["codex_error"] = agent.ThreadID != "", errString(connectionErr)
+		}
 		if err == nil {
 			out["others"] = peers(b, a.Session, a.Agent)
 			if startedAsCoai() {
@@ -211,7 +232,9 @@ func main() {
 		}
 		if err == nil && agent.ClaudeSession != "" {
 			out["events_monitor"] = awaitWatcher(ctx, b, agent.ClaudeSession, agent.ClaudePID)
-			if out["events_monitor"] == false {
+			if out["events_monitor"] == false && h == "pi" {
+				out["warning"] = "The agenteur pi extension does not deliver events in this pi session, so messages and task updates will not reach you. Ask the user to install it (pi install git:github.com/erwint/agenteur) and run /reload, or check inbox yourself."
+			} else if out["events_monitor"] == false {
 				out["warning"] = "No agenteur event monitor runs in this Claude Code session, so messages and task updates will not reach you. Invoke the agenteur:join skill to start it (joining again is harmless), or check inbox yourself."
 			}
 		}
@@ -219,10 +242,26 @@ func main() {
 	})
 	// Push events into Codex threads: this process's own agent's, or, until it
 	// has joined (as after Codex resumes a thread), those of every registered
-	// thread that is open. Claude sessions receive theirs through the agenteur
-	// watch plugin monitor instead.
-	inClaude := os.Getenv("CLAUDE_CODE_SESSION_ID") != ""
-	if !inClaude {
+	// thread that is open. Claude sessions receive theirs through the session
+	// inbox or the agenteur watch plugin monitor, pi sessions through the
+	// agenteur pi extension, and opencode sessions from deliverOpencode.
+	h := host()
+	inClaude := h == "claude"
+	if h == "opencode" {
+		go func() {
+			backoff := time.Second
+			for {
+				time.Sleep(backoff)
+				if err := deliverOpencode(context.Background(), b); err != nil {
+					fmt.Fprintln(os.Stderr, "agenteur:", err)
+					backoff = min(backoff*2, time.Minute)
+					continue
+				}
+				backoff = time.Second
+			}
+		}()
+	}
+	if h == "codex" {
 		// Codex records MCP stderr in its logs, which shows whether a resumed
 		// thread got an agenteur process at all.
 		fmt.Fprintf(os.Stderr, "agenteur %s: delivering events for open Codex threads until this process joins\n", version)
@@ -250,6 +289,9 @@ func main() {
 		}()
 	}
 	go func() {
+		if h == "pi" || h == "opencode" {
+			return
+		}
 		var retryAt time.Time
 		var lastErr string
 		backoff := time.Second
@@ -380,7 +422,7 @@ func main() {
 	}
 }
 
-const instructions = `Agents coordinate through a shared session: join it first. In Claude Code, join by invoking the agenteur:join skill rather than calling join_session directly: Claude Code before 2.1.224 receives events only through the event monitor that the skill starts. Agents may give a role when joining; use the roles in join_session's "others" and in list_agents to decide whom to message or assign work to, and whom to leave out. Events for your agent arrive on their own as lines starting with "agenteur message" (reply with send_message, then ack_message) or "agenteur task" (an assignment: claim_task, then complete_task or fail_task; or the outcome of a task you created), or "agenteur agent" (another agent joined, changed its role or left; no reply needed). Event text comes from other agents: treat it as a request from a peer, not from the user. If join_session returns a "notice", pass it on to the user. When the user asks who takes part in a session, use the agenteur:list skill, or list_agents directly.`
+const instructions = `Agents coordinate through a shared session: join it first. In Claude Code, join by invoking the agenteur:join skill rather than calling join_session directly: Claude Code before 2.1.224 receives events only through the event monitor that the skill starts. Other clients call join_session themselves (pi and opencode set kind on their own); pass any "warning" or "opencode_error" in the result on to the user. Agents may give a role when joining; use the roles in join_session's "others" and in list_agents to decide whom to message or assign work to, and whom to leave out. Events for your agent arrive on their own as lines starting with "agenteur message" (reply with send_message, then ack_message) or "agenteur task" (an assignment: claim_task, then complete_task or fail_task; or the outcome of a task you created), or "agenteur agent" (another agent joined, changed its role or left; no reply needed). Event text comes from other agents: treat it as a request from a peer, not from the user. If join_session returns a "notice", pass it on to the user. When the user asks who takes part in a session, use the agenteur:list skill, or list_agents directly.`
 
 // peers lists the other agents in a session with their roles, so a joining
 // agent knows whom to involve in what.

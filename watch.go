@@ -15,16 +15,19 @@ import (
 	"time"
 )
 
-// watch runs as a Claude Code plugin monitor. Claude Code turns each line it
-// prints into a notification that wakes the session, so it prints nothing but
-// events. Claude Code starts monitors without CLAUDE_PLUGIN_* variables but
+// watch runs as a Claude Code plugin monitor, and under the agenteur pi
+// extension, which passes each line to its session with pi.sendMessage.
+// Claude Code turns each line it prints into a notification that wakes the
+// session, so it prints nothing but events. Claude Code starts monitors without CLAUDE_PLUGIN_* variables but
 // with the session's own CLAUDE_CODE_SESSION_ID and CLAUDE_PID, which
 // join_session records for the agent.
 func watch(b *Broker) error {
-	sid := os.Getenv("CLAUDE_CODE_SESSION_ID")
-	pid, _ := strconv.Atoi(os.Getenv("CLAUDE_PID"))
+	sid, pid := watchedSession()
+	if host() == "claude" {
+		pid, _ = strconv.Atoi(os.Getenv("CLAUDE_PID"))
+	}
 	if sid == "" && pid == 0 {
-		return errors.New("agenteur watch: not running inside a Claude Code session")
+		return errors.New("agenteur watch: not running inside a Claude Code or pi session")
 	}
 	// Report a closed stdout as a write error instead of dying on SIGPIPE, so
 	// the event that failed to print is returned to the queue.
@@ -33,7 +36,7 @@ func watch(b *Broker) error {
 	// and the monitor only takes those it has left for inboxGrace, as when
 	// the inbox refuses them or the MCP server has gone.
 	var grace time.Duration
-	if inboxDelivers() {
+	if host() == "claude" && inboxDelivers() {
 		grace = inboxGrace
 	}
 	seen := map[string]time.Time{}

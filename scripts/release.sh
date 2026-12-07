@@ -62,7 +62,7 @@ plugin)
   fi
   # Fetch first: a network failure must not leave edited manifests behind.
   git fetch -q --tags origin
-  for m in .claude-plugin/plugin.json .codex-plugin/plugin.json; do
+  for m in .claude-plugin/plugin.json .codex-plugin/plugin.json package.json; do
     # Only the first "version" is the manifest's own.
     V="$version" perl -0pi -e 's/"version"\s*:\s*"[^"]*"/"version": "$ENV{V}"/' "$m"
   done
