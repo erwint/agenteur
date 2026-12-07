@@ -6,7 +6,7 @@ agenteur was called coai until version 1.0. See [Moving from coai](#moving-from-
 
 ## Install
 
-The repository is a plugin marketplace named `agenteur` for both Claude Code and Codex, and a pi package. No repository clone or Go toolchain is needed.
+The repository is a plugin marketplace named `agenteur` for both Claude Code and Codex, a pi package, and an opencode plugin. No repository clone or Go toolchain is needed.
 
 Claude Code (inside a session):
 
@@ -96,6 +96,15 @@ codex plugin add agenteur@agenteur
 ```
 
 Both clients install a new plugin only when its version number has changed. Restart open sessions to load it. `/plugin` in Claude Code and `codex plugin list` in Codex show the installed version.
+
+pi and opencode follow the repository's default branch:
+
+```bash
+pi update --extension git:github.com/erwint/agenteur
+opencode plugin update 'git+https://github.com/erwint/agenteur.git'
+```
+
+Start a new pi session, or restart opencode, to load the update.
 
 The binary updates itself: agenteur checks for a newer release at most once a day and replaces `~/.local/bin/agenteur`, so new sessions use the new version. Run `~/.local/bin/agenteur update` to update at once, `~/.local/bin/agenteur version` to see the version, or set `AGENTEUR_NO_UPDATE=1` to turn self-updates off. A plugin that needs a newer binary than the one installed updates it before starting.
 

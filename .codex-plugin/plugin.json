@@ -1,6 +1,6 @@
 {
   "name": "agenteur",
-  "description": "Coordinate Claude Code and Codex sessions with durable tasks, messages, leases, and notifications.",
+  "description": "Coordinate Claude Code, Codex, pi and opencode sessions with durable tasks, messages, leases, and notifications.",
   "version": "1.9.0",
   "author": {
     "name": "erwint",
@@ -20,7 +20,7 @@
   },
   "interface": {
     "displayName": "agenteur",
-    "shortDescription": "Coordinate Claude and Codex sessions",
+    "shortDescription": "Coordinate coding agent sessions",
     "category": "Productivity",
     "longDescription": "Coordinate shared work through durable tasks and messages, with verified Codex app-server result delivery.",
     "developerName": "erwint",

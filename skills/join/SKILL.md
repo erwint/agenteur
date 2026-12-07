@@ -1,6 +1,6 @@
 ---
 name: join
-description: Join a shared agenteur coordination session so other Claude Code and Codex agents can send this agent messages and tasks, and so their replies arrive here automatically. Use when the user asks to join, coordinate with, or work alongside other agents through agenteur.
+description: Join a shared agenteur coordination session so other agents (Claude Code, Codex, pi, opencode) can send this agent messages and tasks, and so their replies arrive here automatically. Use when the user asks to join, coordinate with, or work alongside other agents through agenteur.
 argument-hint: "[session] [agent-id] [role]"
 ---
 
