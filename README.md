@@ -30,7 +30,7 @@ pi (1.6 or newer, which runs MCP servers itself):
 pi install git:github.com/erwint/agenteur
 ```
 
-opencode (2.x, whose TUI runs its sessions in the shared background service): add agenteur as a local MCP server in `~/.config/opencode/opencode.jsonc`. opencode tells a server nothing about itself, so `AGENTEUR_HOST` says where it runs:
+opencode (2.x, whose TUI runs its sessions in the shared background service): add agenteur as a local MCP server in `~/.config/opencode/opencode.jsonc`. opencode tells a server nothing about itself, so `AGENTEUR_HOST` says where it runs, and `codemode: false` hands the model the tools directly instead of making it search for them in Code Mode:
 
 ```jsonc
 {
@@ -39,6 +39,7 @@ opencode (2.x, whose TUI runs its sessions in the shared background service): ad
       "agenteur": {
         "type": "local",
         "command": ["sh", "-c", "exec ~/.local/bin/agenteur"],
+        "codemode": false,
         "environment": { "AGENTEUR_HOST": "opencode" }
       }
     }
