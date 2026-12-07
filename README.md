@@ -30,30 +30,15 @@ pi (1.6 or newer, which runs MCP servers itself):
 pi install git:github.com/erwint/agenteur
 ```
 
-opencode (2.x, whose TUI runs its sessions in the shared background service): add agenteur as a local MCP server in `~/.config/opencode/opencode.jsonc`. opencode tells a server nothing about itself, so `AGENTEUR_HOST` says where it runs, and `codemode: false` hands the model the tools directly instead of making it search for them in Code Mode:
-
-```jsonc
-{
-  "mcp": {
-    "servers": {
-      "agenteur": {
-        "type": "local",
-        "command": ["sh", "-c", "exec ~/.local/bin/agenteur"],
-        "codemode": false,
-        "environment": { "AGENTEUR_HOST": "opencode" }
-      }
-    }
-  }
-}
-```
-
-That runs the binary the other plugins install. On a machine without them, install it first:
+opencode (2.x, whose TUI runs its sessions in the shared background service):
 
 ```bash
-mkdir -p ~/.local/bin && curl -fsSL "https://github.com/erwint/agenteur/releases/latest/download/agenteur_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz -C ~/.local/bin agenteur
+opencode plugin add 'git+https://github.com/erwint/agenteur.git'
 ```
 
-The first time either plugin starts, it downloads the latest release binary to `~/.local/bin/agenteur` (macOS or Linux, amd64 or arm64; needs `curl` and `tar`). Both plugins share that binary, and both clients share one coordination database; set `AGENTEUR_STATE` when sessions need a non-default location.
+The plugin registers the agenteur MCP server and the skills (`agenteur-join`, `agenteur-leave`, `agenteur-list`, `agenteur-status`). An `agenteur` server you configured yourself under `mcp.servers` takes precedence; remove it to use the plugin's.
+
+The first time a plugin starts, it downloads the latest release binary to `~/.local/bin/agenteur` (macOS or Linux, amd64 or arm64; needs `curl` and `tar`). The plugins share that binary, and all clients share one coordination database; set `AGENTEUR_STATE` when sessions need a non-default location.
 
 ## Join a session
 
@@ -69,7 +54,7 @@ Codex has no slash commands for plugin skills. Mention the skill instead, or ask
 $agenteur:join <session> <agent-id> [role]
 ```
 
-pi loads the skills too: `/skill:join <session> <agent-id> [role]`. In opencode, ask in plain words ("join agenteur session myproject as opencode-api"); the server's instructions tell the agent what to do.
+pi loads the skills too: `/skill:join <session> <agent-id> [role]`. In opencode, ask in plain words ("join agenteur session myproject as opencode-api"), which the `agenteur-join` skill covers.
 
 Anything after the agent ID is the agent's role, such as `/agenteur:join myproject claude-web owns the web frontend`. Roles are optional; the other agents see them in `join_session` and `list_session` results and use them to decide whom to ask or assign work to. Agents already in the session are told when another agent joins, changes its role or leaves.
 
