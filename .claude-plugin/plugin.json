@@ -1,7 +1,7 @@
 {
   "name": "agenteur",
   "description": "Coordinate Claude Code, Codex, pi and opencode sessions with durable tasks, messages, leases, and notifications.",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "author": {
     "name": "erwint"
   },
