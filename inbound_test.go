@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -65,5 +66,48 @@ func TestWatchLeavesEventsToInbox(t *testing.T) {
 	}
 	if err := watchPass(b, "sid", 0, &out, time.Hour, seen); err != nil || len(seen) != 0 {
 		t.Fatalf("delivered event still tracked: %v %v", err, seen)
+	}
+}
+
+func TestMayBypass(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  []string
+		files map[string]string
+		want  bool
+	}{
+		{"default", []string{"claude"}, nil, false},
+		{"other mode", []string{"claude", "--permission-mode", "auto"}, nil, false},
+		{"skip flag", []string{"claude", "--dangerously-skip-permissions"}, nil, true},
+		{"allow flag", []string{"claude", "--allow-dangerously-skip-permissions"}, nil, true},
+		{"mode flag", []string{"claude", "--permission-mode", "bypassPermissions"}, nil, true},
+		{"mode flag joined", []string{"claude", "--permission-mode=bypassPermissions"}, nil, true},
+		{"user default", []string{"claude"}, map[string]string{"user/settings.json": `{"permissions":{"defaultMode":"bypassPermissions"}}`}, true},
+		{"project default", []string{"claude"}, map[string]string{"project/.claude/settings.local.json": `{"permissions":{"defaultMode":"bypassPermissions"}}`}, true},
+		{"policy disables", []string{"claude", "--dangerously-skip-permissions"}, map[string]string{"policy/managed-settings.d/10.json": `{"permissions":{"disableBypassPermissionsMode":"disable"}}`}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, body := range c.files {
+				path := filepath.Join(dir, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := mayBypass(c.args, filepath.Join(dir, "policy"), filepath.Join(dir, "user"), filepath.Join(dir, "project")); got != c.want {
+				t.Fatalf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestProcessArgs(t *testing.T) {
+	got := processArgs(os.Getpid())
+	if !slices.Equal(got, os.Args) {
+		t.Fatalf("got %q, want %q", got, os.Args)
 	}
 }

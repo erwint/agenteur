@@ -269,10 +269,10 @@ func main() {
 	}
 	// Claude Code 2.1.224 and later give each session an inbox, which wakes
 	// it; older ones rely on the monitor that the join skill starts.
-	// A session that holds or refuses inbox messages gets them from the
-	// monitor instead.
+	// A session that holds or refuses inbox messages, or may bypass
+	// permissions, gets them from the monitor instead.
 	if socket := os.Getenv("CLAUDE_CODE_MESSAGING_SOCKET"); inClaude && socket != "" && !inboxDelivers() {
-		fmt.Fprintln(os.Stderr, "agenteur: crossSessionInbound is not \"accept\", so events go through the event monitor that the join skill starts")
+		fmt.Fprintln(os.Stderr, "agenteur: this session holds or refuses inbox messages (crossSessionInbound, or bypassPermissions mode), so events go through the event monitor that the join skill starts")
 	} else if inClaude && socket != "" {
 		sid, pid, token := os.Getenv("CLAUDE_CODE_SESSION_ID"), claudePID(), os.Getenv("CLAUDE_CODE_MESSAGING_TOKEN")
 		go func() {
